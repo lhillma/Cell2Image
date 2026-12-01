@@ -172,13 +172,21 @@ The shape index is defined as `perimeter / sqrt(area)`, which provides a
 dimensionless measure of how compact a cell is (a circle has the lowest value of
 ~3.54).
 
-The default estimator counts, for every pixel outside the cell, the cell pixels within
-a neighbourhood of radius ~3 pixels. It hardly depends on the orientation of the cell,
-but it underestimates the perimeter of small objects (by ~4 % for a disc of 28 pixels,
-~10 % for 12 pixels). For objects of only a few dozen pixels, such as nuclei in
-microscopy images, use the Cauchy-Crofton estimator, which has no systematic size
-dependence (at the cost of a few percent scatter with the orientation):
+Three perimeter estimators are available (`method=`):
+
+- `"convolution"` (default): counts, for every pixel outside the cell, the cell pixels
+  within a neighbourhood of radius ~3 pixels. It hardly depends on the orientation of
+  the cell, but it underestimates the perimeter of small objects (by ~4 % for a disc
+  of 28 pixels, ~10 % for 12 pixels).
+- `"crofton"`: the Cauchy-Crofton formula. No systematic size dependence, but it counts
+  every step of a ragged outline (flipping 10 % of the boundary pixels of a disc
+  lengthens its perimeter by ~12 %).
+- `"smoothed"`: the length of the outline of the mask smoothed with a Gaussian of width
+  `sigma` (default 1 pixel), corrected for the curvature lost by smoothing. Discs and
+  ellipses come out within ~1 % from ~28 pixels on, and ragged outlines lengthen it
+  by only ~2 %. Use it for objects of a few dozen pixels in segmented images, such as
+  nuclei in microscopy images:
 
 ```python
-perimeter_estimator = get_perimeter_estimator(method="crofton")
+perimeter_estimator = get_perimeter_estimator(method="smoothed")
 ```

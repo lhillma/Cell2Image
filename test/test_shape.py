@@ -1,8 +1,12 @@
 import numpy as np
 import pytest
 
+from scipy.ndimage import binary_dilation, binary_erosion
+
 from cell2image.shape import (
+    _marching_squares_segments,
     calc_perimeter_crofton,
+    calc_perimeter_smoothed,
     calc_shape_index,
     get_perimeter_estimator,
 )
@@ -89,3 +93,73 @@ def test_default_is_convolution():
 def test_unknown_method_raises():
     with pytest.raises(ValueError, match="perimeter method"):
         get_perimeter_estimator(method="opencv")
+
+
+def ragged_disc(radius: float, p: float, rng: np.random.Generator) -> np.ndarray:
+    """Disc with each pixel just inside or outside its boundary flipped with
+    probability p."""
+    field, _ = ellipse(radius, radius, rng)
+    disc = field.astype(bool)
+    inner = disc & ~binary_erosion(disc)
+    outer = binary_dilation(disc) & ~disc
+    flip = rng.random(disc.shape) < p
+    disc[inner & flip] = False
+    disc[outer & flip] = True
+    return disc.astype(np.int64)
+
+
+def test_marching_squares_square():
+    # Mask of a 4 x 4 pixel square; the 0.5 contour of the unsmoothed mask joins the
+    # midpoints between pixel centres: an octagon with 4 sides of length 3 and 4
+    # diagonal sides of length sqrt(2) / 2
+    field = np.pad(np.ones((4, 4)), 2)
+    starts, ends = _marching_squares_segments(field)
+    length = np.linalg.norm(ends - starts, axis=1).sum()
+    assert length == pytest.approx(4 * 3 + 4 * np.sqrt(2) / 2)
+
+
+def test_marching_squares_saddle():
+    # Two pixels touching diagonally: one saddle square, two separate corners
+    field = np.pad(np.eye(2), 1)
+    starts, ends = _marching_squares_segments(field)
+    assert len(starts) == 8
+    assert np.all(np.isfinite(starts)) and np.all(np.isfinite(ends))
+
+
+def test_smoothed_large_disc():
+    y, x = np.mgrid[-60:61, -60:61]
+    perimeter = calc_perimeter_smoothed(x**2 + y**2 <= 50**2)
+    assert perimeter == pytest.approx(2 * np.pi * 50, rel=2e-3)
+
+
+@pytest.mark.parametrize("radius", [3.0, 4.5, 7.0, 15.0])
+def test_smoothed_has_no_size_bias_for_discs(radius):
+    estimator = get_perimeter_estimator(method="smoothed")
+    assert abs(mean_relative_error(estimator, radius, radius)) < 0.015
+
+
+@pytest.mark.parametrize("a", [6.0, 12.0])
+def test_smoothed_has_no_size_bias_for_ellipses(a):
+    estimator = get_perimeter_estimator(method="smoothed")
+    assert abs(mean_relative_error(estimator, a, a / 2)) < 0.015
+
+
+def test_smoothed_tolerates_ragged_outlines():
+    # Flip 20 % of the boundary pixels of a disc of ~200 pixels
+    rng = np.random.default_rng(2)
+    smoothed, crofton = [], []
+    for _ in range(20):
+        field = ragged_disc(8.0, 0.2, rng)
+        norm = 2 * np.sqrt(np.pi * field.sum())
+        smoothed.append(calc_perimeter_smoothed(field) / norm - 1)
+        crofton.append(calc_perimeter_crofton(field) / norm - 1)
+    assert np.mean(smoothed) < 0.05
+    assert np.mean(crofton) > 0.15
+
+
+def test_smoothed_sigma_is_passed_on():
+    rng = np.random.default_rng(3)
+    field, _ = ellipse(6.0, 3.0, rng)
+    estimator = get_perimeter_estimator(method="smoothed", sigma=0.8)
+    assert estimator(field, 1) == pytest.approx(calc_perimeter_smoothed(field, 0.8))
+    assert estimator(field, 1) != pytest.approx(calc_perimeter_smoothed(field, 1.2))
