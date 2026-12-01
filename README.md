@@ -183,9 +183,10 @@ Three perimeter estimators are available (`method=`):
   lengthens its perimeter by ~12 %).
 - `"smoothed"`: the length of the outline of the mask smoothed with a Gaussian of width
   `sigma` (default 1 pixel), corrected for the curvature lost by smoothing. Discs and
-  ellipses come out within ~1 % from ~28 pixels on, and ragged outlines lengthen it
-  by only ~2 %. Use it for objects of a few dozen pixels in segmented images, such as
-  nuclei in microscopy images:
+  ellipses come out within ~1 % for objects of ~28 pixels and larger, and ragged
+  outlines lengthen it by only ~2 %. Objects of a few pixels come out too short (a
+  single pixel has perimeter 0). Use it for objects of a few dozen pixels in segmented
+  images, such as nuclei in microscopy images:
 
 ```python
 perimeter_estimator = get_perimeter_estimator(method="smoothed")

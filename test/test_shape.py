@@ -118,12 +118,44 @@ def test_marching_squares_square():
     assert length == pytest.approx(4 * 3 + 4 * np.sqrt(2) / 2)
 
 
+def _saddle_edge_pairs(field: np.ndarray) -> set[frozenset[str]]:
+    """Edges of the square between pixels (1, 1) and (2, 2) joined by its segments."""
+    starts, ends = _marching_squares_segments(field)
+    in_square = np.all(((starts + ends) / 2 > 1) & ((starts + ends) / 2 < 2), axis=1)
+
+    def edge(point):
+        r, c = point
+        return {1.0: "top", 2.0: "bottom"}.get(r) or {1.0: "left", 2.0: "right"}[c]
+
+    return {
+        frozenset((edge(a), edge(b)))
+        for a, b in zip(starts[in_square], ends[in_square])
+    }
+
+
 def test_marching_squares_saddle():
-    # Two pixels touching diagonally: one saddle square, two separate corners
+    # Two pixels touching diagonally: one saddle square and six corners cut off, all
+    # by segments between edge midpoints
     field = np.pad(np.eye(2), 1)
     starts, ends = _marching_squares_segments(field)
-    assert len(starts) == 8
-    assert np.all(np.isfinite(starts)) and np.all(np.isfinite(ends))
+    lengths = np.linalg.norm(ends - starts, axis=1)
+    assert lengths == pytest.approx(np.full(8, np.sqrt(2) / 2))
+    # Centre value 0.5 >= level: the two pixels are joined, the background corners
+    # (top right, bottom left) cut off
+    assert _saddle_edge_pairs(field) == {
+        frozenset(("top", "right")),
+        frozenset(("bottom", "left")),
+    }
+
+
+def test_marching_squares_saddle_separated():
+    # Centre value 0.45 < level: the two pixels are separate, their corners (top
+    # left, bottom right) cut off
+    field = np.pad(0.9 * np.eye(2), 1)
+    assert _saddle_edge_pairs(field) == {
+        frozenset(("top", "left")),
+        frozenset(("bottom", "right")),
+    }
 
 
 def test_smoothed_large_disc():
@@ -153,7 +185,7 @@ def test_smoothed_tolerates_ragged_outlines():
         norm = 2 * np.sqrt(np.pi * field.sum())
         smoothed.append(calc_perimeter_smoothed(field) / norm - 1)
         crofton.append(calc_perimeter_crofton(field) / norm - 1)
-    assert np.mean(smoothed) < 0.05
+    assert abs(np.mean(smoothed)) < 0.05
     assert np.mean(crofton) > 0.15
 
 
@@ -163,3 +195,23 @@ def test_smoothed_sigma_is_passed_on():
     estimator = get_perimeter_estimator(method="smoothed", sigma=0.8)
     assert estimator(field, 1) == pytest.approx(calc_perimeter_smoothed(field, 0.8))
     assert estimator(field, 1) != pytest.approx(calc_perimeter_smoothed(field, 1.2))
+
+
+def test_smoothed_ignores_other_cells():
+    field = np.zeros((30, 30), dtype=np.int64)
+    field[5:10, 5:15] = 1
+    field[10:20, 5:15] = 2
+    estimator = get_perimeter_estimator(method="smoothed")
+    assert estimator(field, 1) == pytest.approx(calc_perimeter_smoothed(field == 1))
+
+
+def test_smoothed_single_pixel_has_no_contour():
+    assert calc_perimeter_smoothed(np.ones((1, 1))) == 0.0
+
+
+@pytest.mark.parametrize("sigma", [0.0, -1.0])
+def test_smoothed_rejects_non_positive_sigma(sigma):
+    with pytest.raises(ValueError, match="sigma"):
+        calc_perimeter_smoothed(np.ones((3, 3)), sigma)
+    with pytest.raises(ValueError, match="sigma"):
+        get_perimeter_estimator(method="smoothed", sigma=sigma)

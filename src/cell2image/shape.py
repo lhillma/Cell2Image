@@ -197,6 +197,11 @@ def _smoothed_perimeter_uncalibrated(cell_img: np.ndarray, sigma: float) -> floa
     return float(np.sum(lengths) + sigma**2 / 2 * np.sum(kappa**2 * lengths))
 
 
+def _check_sigma(sigma: float) -> None:
+    if not sigma > 0:
+        raise ValueError(f"sigma must be positive, got {sigma!r}")
+
+
 @lru_cache
 def _smoothed_calibration(sigma: float) -> float:
     """Ratio of the uncalibrated smoothed estimate to the true perimeter for a large
@@ -225,20 +230,26 @@ def calc_perimeter_smoothed(cell_img: np.ndarray, sigma: float = 1.0) -> float:
     ratio for a large disc (``_smoothed_calibration``), so that large objects come out
     unbiased.
 
-    For sigma = 1, the shape index of discs and ellipses is within ~1 % from ~28
-    pixels on (convolution: -4 % at 28 pixels), and flipping 10 % of the boundary
-    pixels of a disc lengthens the perimeter by ~2 % (Crofton: ~12 %). Outline
-    features smaller than ~sigma are smoothed away, as by any estimator that ignores
-    pixel noise.
+    For sigma = 1, the shape index of discs and ellipses is within ~1 % for objects
+    of ~28 pixels and larger (convolution: -4 % at 28 pixels), and flipping 10 % of
+    the boundary pixels of a disc lengthens the perimeter by ~2 % (Crofton: ~12 %).
+    Outline features smaller than ~sigma are smoothed away, as by any estimator that
+    ignores pixel noise. Objects that are themselves not much larger than sigma are
+    underestimated, and an object so small that the smoothed mask stays below 0.5
+    everywhere (a single pixel for sigma = 1) has no contour and gets perimeter 0.0;
+    leave such objects out rather than using their shape index.
 
     Args:
         cell_img (np.ndarray): Binary image of the object (non-zero = object). The
             image is padded with background, so object pixels on its border count as
             boundary.
-        sigma (float, optional): Width of the Gaussian in pixels. Defaults to 1.
+        sigma (float, optional): Width of the Gaussian in pixels, > 0. Defaults to 1.
 
     Returns:
         float: The estimated perimeter in pixel units.
+
+    Raises:
+        ValueError: If sigma is not positive.
 
     Examples:
 
@@ -248,6 +259,7 @@ def calc_perimeter_smoothed(cell_img: np.ndarray, sigma: float = 1.0) -> float:
     >>> round(calc_perimeter_smoothed(x**2 + y**2 <= 40**2), 1)
     251.0
     """
+    _check_sigma(sigma)
     return _smoothed_perimeter_uncalibrated(cell_img, sigma) / _smoothed_calibration(
         float(sigma)
     )
@@ -275,7 +287,7 @@ def get_perimeter_estimator(
       ~10 % for 12 pixels, and more for wavy outlines.
     - ``"crofton"``: the Cauchy-Crofton estimate of ``calc_perimeter_crofton``. No
       systematic dependence on the object size, but it counts every step of a ragged
-      outline (a few percent of flipped boundary pixels lengthen it by ~10 %).
+      outline (flipping 10 % of the boundary pixels of a disc lengthens it by ~12 %).
     - ``"smoothed"``: ``calc_perimeter_smoothed``, the curvature-corrected length of
       the contour of the mask smoothed with a Gaussian of width ``sigma``. Neither
       size dependent nor sensitive to ragged outlines; use it for objects of a few
@@ -287,10 +299,14 @@ def get_perimeter_estimator(
         method (str, optional): ``"convolution"``, ``"crofton"`` or ``"smoothed"``.
             Defaults to ``"convolution"``.
         sigma (float, optional): Width of the Gaussian of the smoothed method in
-            pixels. Defaults to 1. Ignored by the other methods.
+            pixels, > 0. Defaults to 1. Ignored by the other methods.
 
     Returns:
         Callable[[np.ndarray, int], float]: The perimeter estimator function.
+
+    Raises:
+        ValueError: If the method is unknown, or sigma is not positive for the
+            smoothed method.
     """
     if method == "crofton":
 
@@ -300,6 +316,7 @@ def get_perimeter_estimator(
         return calc_perimeter_crofton_cell
 
     if method == "smoothed":
+        _check_sigma(sigma)
 
         def calc_perimeter_smoothed_cell(field: np.ndarray, cell_id: int) -> float:
             return calc_perimeter_smoothed(crop_cell_shape(field, cell_id), sigma)
