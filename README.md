@@ -171,3 +171,14 @@ print(f"Area: {area}, Perimeter: {perimeter_value:.2f}, Shape index: {shape_inde
 The shape index is defined as `perimeter / sqrt(area)`, which provides a
 dimensionless measure of how compact a cell is (a circle has the lowest value of
 ~3.54).
+
+The default estimator counts, for every pixel outside the cell, the cell pixels within
+a neighbourhood of radius ~3 pixels. It hardly depends on the orientation of the cell,
+but it underestimates the perimeter of small objects (by ~4 % for a disc of 28 pixels,
+~10 % for 12 pixels). For objects of only a few dozen pixels, such as nuclei in
+microscopy images, use the Cauchy-Crofton estimator, which has no systematic size
+dependence (at the cost of a few percent scatter with the orientation):
+
+```python
+perimeter_estimator = get_perimeter_estimator(method="crofton")
+```
